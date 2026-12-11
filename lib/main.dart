@@ -8,6 +8,8 @@ import 'package:desktop_webview_window/desktop_webview_window.dart';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:animestream/core/sources/sourceEngine.dart';
+import 'package:animestream/core/sources/sourceRepository.dart';
 import 'package:flutter/services.dart';
 // import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -82,6 +84,19 @@ void main(List<String> args) async {
     sm
       ..addSources(sm.inbuiltSources)
       ..loadProviders(clearBeforeLoading: false);
+
+    // Movie/TV source engine: load what's on the phone, warm up the hidden
+    // browser, then pull any source updates from GitHub in the background.
+    SourceRepository.instance.loadLocal().then((_) async {
+      try {
+        await SourceEngine.instance.start();
+      } catch (_) {}
+      if (await SourceRepository.instance.update()) {
+        try {
+          await SourceEngine.instance.reload();
+        } catch (_) {}
+      }
+    });
 
     HttpOverrides.global = _HttpOverrides();
 

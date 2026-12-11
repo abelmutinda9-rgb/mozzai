@@ -6,6 +6,9 @@ import 'package:animestream/core/app/runtimeDatas.dart';
 import 'package:animestream/core/database/tmdb/tmdb.dart';
 import 'package:animestream/core/database/tmdb/tmdbTypes.dart';
 import 'package:animestream/core/media/mediaStreamResolver.dart';
+import 'package:animestream/core/sources/mediaContext.dart';
+import 'package:animestream/core/sources/sourceTypes.dart';
+import 'package:animestream/core/sources/streamRace.dart';
 import 'package:animestream/ui/models/playerControllers/betterPlayer.dart';
 import 'package:animestream/ui/models/playerControllers/fvp.dart';
 import 'package:animestream/ui/models/providers/playerDataProvider.dart';
@@ -15,7 +18,6 @@ import 'package:animestream/ui/pages/watch.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 class MediaInfo extends StatefulWidget {
   final TMDBItem item;
@@ -35,6 +37,10 @@ class _MediaInfoState extends State<MediaInfo> {
   @override
   void initState() {
     super.initState();
+    // Start finding links the moment the page opens.
+    final first = _request(1, 1);
+    MediaContext.remember(first);
+    StreamRace.instance.prefetch(first);
     if (!widget.item.isMovie) {
       _loadSeasonData();
     }
@@ -59,28 +65,13 @@ class _MediaInfoState extends State<MediaInfo> {
     }
   }
 
-  void _openWebStream(String url) async {
-    try {
-      final uri = Uri.parse(url);
-      if (await canLaunchUrl(uri)) {
-        await launchUrl(uri, mode: LaunchMode.inAppBrowserView);
-      } else {
-        await launchUrl(uri, mode: LaunchMode.externalApplication);
-      }
-    } catch (e) {
-      floatingSnackBar("Could not open web player: $e");
-    }
-  }
-
   void _playInNativePlayer({
-    required List<MediaStreamSource> sources,
-    required int initialIndex,
+    required List<VideoStream> videoStreams,
     required String title,
     required int episodeIndex,
     required List<EpisodeDetails> epLinks,
   }) {
     try {
-      final videoStreams = MediaStreamResolver.convertToVideoStreams(sources);
       final controller = Platform.isAndroid ? BetterPlayerWrapper() : FvpWrapper();
 
       Navigator.of(context).push(
@@ -90,7 +81,7 @@ class _MediaInfoState extends State<MediaInfo> {
               ChangeNotifierProvider(
                 create: (context) => PlayerDataProvider(
                   initialStreams: videoStreams,
-                  initialStream: videoStreams[initialIndex],
+                  initialStream: videoStreams.first,
                   epLinks: epLinks,
                   showTitle: title,
                   coverImageUrl: widget.item.posterUrl.isNotEmpty ? widget.item.posterUrl : widget.item.backdropUrl,
@@ -120,12 +111,14 @@ class _MediaInfoState extends State<MediaInfo> {
     required String streamUrl,
     required String fileName,
     Map<String, String>? headers,
+    String? subtitleUrl,
   }) async {
     try {
       await DownloadManager().addDownloadTask(
         streamUrl,
         fileName,
         customHeaders: headers ?? const {},
+        subtitleUrl: subtitleUrl,
       );
       floatingSnackBar("Queued download: $fileName");
     } catch (e) {
@@ -167,148 +160,64 @@ class _MediaInfoState extends State<MediaInfo> {
     ];
   }
 
-  void _showServerSheet({int season = 1, int episode = 1, bool isDownload = false}) {
+  MediaRequest _request(int season, int episode) {
+    final item = widget.item;
+    return MediaRequest(
+      kind: item.isMovie ? 'movie' : 'tv',
+      tmdbId: item.id,
+      season: season,
+      episode: episode,
+      title: item.title,
+      year: int.tryParse(item.releaseDate.length >= 4 ? item.releaseDate.substring(0, 4) : ''),
+    );
+  }
+
+  bool _starting = false;
+
+  /// Tap Play -> playback. Links are usually already resolved in the
+  /// background, so this normally opens the player straight away.
+  Future<void> _go({int season = 1, int episode = 1, bool isDownload = false}) async {
+    if (_starting) return;
     final isMovie = widget.item.isMovie;
-    final sources = isMovie
-        ? MediaStreamResolver.getMovieStreams(widget.item.id)
-        : MediaStreamResolver.getTVStreams(widget.item.id, season, episode);
-
-    final epTitle = isMovie ? widget.item.title : "${widget.item.title} S${season.toString().padLeft(2, '0')}E${episode.toString().padLeft(2, '0')}";
+    final epTitle = isMovie
+        ? widget.item.title
+        : "${widget.item.title} S${season.toString().padLeft(2, '0')}E${episode.toString().padLeft(2, '0')}";
     final epLinks = _generateEpisodeDetailsList(season);
-    final epIdx = (episode - 1).clamp(0, epLinks.length - 1);
+    final epIdx = isMovie ? 0 : epLinks.indexWhere((e) => e.episodeNumber == episode).clamp(0, epLinks.length - 1);
+    final req = _request(season, episode);
+    MediaContext.remember(req);
 
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: appTheme.modalSheetBackgroundColor,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: (context) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        isDownload
-                            ? "Download: $epTitle"
-                            : (isMovie ? "Watch: ${widget.item.title}" : "Play: $epTitle"),
-                        style: TextStyle(
-                          color: appTheme.textMainColor,
-                          fontFamily: "NotoSans",
-                          fontWeight: FontWeight.bold,
-                          fontSize: 16,
-                        ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.close, color: Colors.white54),
-                        onPressed: () => Navigator.pop(context),
-                      )
-                    ],
-                  ),
-                  const SizedBox(height: 8),
+    setState(() => _starting = true);
+    RaceResult result;
+    try {
+      result = await MediaStreamResolver.resolve(req);
+      if (result.isEmpty) result = await MediaStreamResolver.resolve(req, fresh: true);
+    } catch (_) {
+      result = RaceResult([], Duration.zero);
+    }
+    if (!mounted) return;
+    setState(() => _starting = false);
 
-                  if (!isDownload) ...[
-                    // Primary Native Player Option
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      decoration: BoxDecoration(
-                        color: appTheme.accentColor.withValues(alpha: 0.15),
-                        border: Border.all(color: appTheme.accentColor.withValues(alpha: 0.4)),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: ListTile(
-                        leading: Container(
-                          padding: const EdgeInsets.all(6),
-                          decoration: BoxDecoration(
-                            color: appTheme.accentColor,
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(Icons.play_arrow, color: appTheme.onAccent, size: 20),
-                        ),
-                        title: Text(
-                          "Play in Native ExoPlayer",
-                          style: TextStyle(
-                            color: appTheme.textMainColor,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 14,
-                          ),
-                        ),
-                        subtitle: Text(
-                          "Custom gestures, subtitles, and Android TV controls",
-                          style: TextStyle(color: appTheme.textSubColor, fontSize: 11),
-                        ),
-                        trailing: Icon(Icons.arrow_forward_ios, size: 14, color: appTheme.accentColor),
-                        onTap: () {
-                          Navigator.pop(context);
-                          _playInNativePlayer(
-                            sources: sources,
-                            initialIndex: 0,
-                            title: epTitle,
-                            episodeIndex: epIdx,
-                            epLinks: epLinks,
-                          );
-                        },
-                      ),
-                    ),
-                    const Divider(color: Colors.white12),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Text(
-                        "Streaming Servers & Mirrors:",
-                        style: TextStyle(color: appTheme.textSubColor, fontSize: 12, fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                  ],
+    if (result.isEmpty) {
+      floatingSnackBar(isMovie ? "This title isn't available right now. Try again later." : "This episode isn't available right now. Try again later.");
+      return;
+    }
 
-                  ...sources.asMap().entries.map((entry) {
-                    final idx = entry.key;
-                    final s = entry.value;
-                    return ListTile(
-                      leading: Icon(
-                        isDownload ? Icons.download_for_offline : Icons.cast_connected,
-                        color: appTheme.accentColor,
-                      ),
-                      title: Text(
-                        s.serverName,
-                        style: TextStyle(color: appTheme.textMainColor, fontWeight: FontWeight.w600, fontSize: 14),
-                      ),
-                      subtitle: Text(
-                        isDownload ? "Queue for offline playback" : "In-App Clean Player Mirror",
-                        style: TextStyle(color: appTheme.textSubColor, fontSize: 11),
-                      ),
-                      trailing: Icon(
-                        isDownload ? Icons.download_rounded : Icons.open_in_new,
-                        size: 16,
-                        color: appTheme.textSubColor,
-                      ),
-                      onTap: () {
-                        Navigator.pop(context);
-                        if (isDownload) {
-                          _startDownload(
-                            streamUrl: s.streamUrl,
-                            fileName: epTitle,
-                            headers: s.headers,
-                          );
-                        } else {
-                          _openWebStream(s.embedUrl);
-                        }
-                      },
-                    );
-                  }),
-                  const SizedBox(height: 12),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
+    if (isDownload) {
+      final best = result.streams.firstWhere((s) => s.validated, orElse: () => result.streams.first);
+      final sub = best.subtitles.isNotEmpty ? best.subtitles.first['url']?.toString() : null;
+      _startDownload(streamUrl: best.url, fileName: epTitle, headers: best.headers, subtitleUrl: sub);
+      return;
+    }
+
+    // Warm up the next episode while this one plays.
+    if (!isMovie) StreamRace.instance.prefetch(req.copyWith(episode: episode + 1));
+
+    _playInNativePlayer(
+      videoStreams: MediaStreamResolver.toVideoStreams(result.streams),
+      title: epTitle,
+      episodeIndex: epIdx,
+      epLinks: epLinks,
     );
   }
 
@@ -440,12 +349,18 @@ class _MediaInfoState extends State<MediaInfo> {
                                   padding: const EdgeInsets.symmetric(vertical: 12),
                                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                                 ),
-                                icon: const Icon(Icons.play_arrow),
-                                label: const Text(
-                                  "Watch Movie",
+                                icon: _starting
+                                    ? SizedBox(
+                                        width: 18,
+                                        height: 18,
+                                        child: CircularProgressIndicator(strokeWidth: 2, color: appTheme.onAccent),
+                                      )
+                                    : const Icon(Icons.play_arrow),
+                                label: Text(
+                                  _starting ? "Starting…" : "Watch Movie",
                                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                                 ),
-                                onPressed: () => _showServerSheet(isDownload: false),
+                                onPressed: () => _go(isDownload: false),
                               ),
                             ),
                             const SizedBox(width: 10),
@@ -458,7 +373,7 @@ class _MediaInfoState extends State<MediaInfo> {
                               ),
                               icon: const Icon(Icons.download_rounded),
                               label: const Text("Download"),
-                              onPressed: () => _showServerSheet(isDownload: true),
+                              onPressed: () => _go(isDownload: true),
                             ),
                           ],
                         ),
@@ -588,7 +503,7 @@ class _MediaInfoState extends State<MediaInfo> {
                                   children: [
                                     IconButton(
                                       icon: Icon(Icons.download_rounded, color: appTheme.textSubColor, size: 20),
-                                      onPressed: () => _showServerSheet(
+                                      onPressed: () => _go(
                                         season: ep.seasonNumber,
                                         episode: ep.episodeNumber,
                                         isDownload: true,
@@ -596,7 +511,7 @@ class _MediaInfoState extends State<MediaInfo> {
                                     ),
                                     IconButton(
                                       icon: Icon(Icons.play_circle_fill, color: appTheme.accentColor, size: 24),
-                                      onPressed: () => _showServerSheet(
+                                      onPressed: () => _go(
                                         season: ep.seasonNumber,
                                         episode: ep.episodeNumber,
                                         isDownload: false,
@@ -604,7 +519,7 @@ class _MediaInfoState extends State<MediaInfo> {
                                     ),
                                   ],
                                 ),
-                                onTap: () => _showServerSheet(
+                                onTap: () => _go(
                                   season: ep.seasonNumber,
                                   episode: ep.episodeNumber,
                                   isDownload: false,
@@ -620,6 +535,16 @@ class _MediaInfoState extends State<MediaInfo> {
               ),
             ],
           ),
+          if (_starting)
+            Positioned.fill(
+              child: AbsorbPointer(
+                child: Container(
+                  color: Colors.black45,
+                  alignment: Alignment.center,
+                  child: CircularProgressIndicator(color: appTheme.accentColor),
+                ),
+              ),
+            ),
         ],
       ),
     );

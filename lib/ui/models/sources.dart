@@ -11,6 +11,7 @@ import 'package:animestream/core/anime/providers/providerManager.dart';
 import 'package:animestream/core/anime/providers/providerPlugin.dart';
 import 'package:animestream/core/anime/providers/types.dart';
 import 'package:animestream/core/app/runtimeDatas.dart';
+import 'package:animestream/core/sources/tmdbMediaProvider.dart';
 import 'package:flutter/material.dart';
 
 /// This Singleton manages all the sources/providers
@@ -94,11 +95,14 @@ class SourceManager {
   }
 
   Future<AnimeProvider> _getProvider(String identifier) async {
+    if (identifier == 'tmdb_media') return _tmdbMedia;
     final AnimeProvider? provider = _useInbuiltProviders ? getClass(identifier) : await _plugin.getProvider(identifier);
     if (provider == null) throw Exception("$identifier Provider doesnt exist!");
     return provider;
   }
 }
+
+final _tmdbMedia = TmdbMediaProvider();
 
 final Map<String, AnimeProvider> sources = {
   "animepahe": AnimePahe(),
