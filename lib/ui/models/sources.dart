@@ -1,9 +1,7 @@
 import 'package:animestream/core/anime/providers/anikoto.dart';
 import 'package:animestream/core/anime/providers/animegg.dart';
 import 'package:animestream/core/anime/providers/animeonsen.dart';
-import 'package:animestream/core/anime/providers/animepahe.dart';
 import 'package:animestream/core/anime/providers/anizone.dart';
-import 'package:animestream/core/anime/providers/gojo.dart';
 import 'package:animestream/core/anime/providers/reanime.dart';
 import 'package:animestream/core/anime/providers/animeProvider.dart';
 import 'package:animestream/core/anime/providers/providerDetails.dart';
@@ -105,9 +103,7 @@ class SourceManager {
 final _tmdbMedia = TmdbMediaProvider();
 
 final Map<String, AnimeProvider> sources = {
-  "animepahe": AnimePahe(),
   "animeonsen": AnimeOnsen(),
-  "gojo": Gojo(),
   "anizone": AniZone(),
   "animegg": Animegg(),
   "anikoto": Anikoto(),

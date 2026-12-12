@@ -39,7 +39,7 @@ class _UpdateSheetState extends State<UpdateSheet> {
 
   String get _linuxUpdateCommand {
     final tag = "'${widget.data.latestVersion.replaceAll("'", "'\\''")}'";
-    return 'curl -fsSL https://raw.githubusercontent.com/frostnova721/animestream/master/install-linux.sh '
+    return 'curl -fsSL https://raw.githubusercontent.com/abelmutinda9-rgb/mozzai/master/install-linux.sh '
         '| bash -s -- update --version $tag';
   }
 
@@ -287,7 +287,7 @@ class _UpdateSheetState extends State<UpdateSheet> {
                   IconButton(
                     onPressed: () async {
                       await launchUrl(
-                        Uri.parse("https://github.com/frostnova721/animestream/releases/latest"),
+                        Uri.parse("https://github.com/abelmutinda9-rgb/mozzai/releases/latest"),
                         mode: LaunchMode.externalApplication,
                       );
                     },

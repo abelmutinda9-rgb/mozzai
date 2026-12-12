@@ -50,7 +50,7 @@ class UpdateCheckResult {
 Future<UpdateCheckResult?> checkForUpdates() async {
   // print(_checkIfTheNewVersionIsActuallyAnUpgrade("1.6.0-beta1", "1.6.0-beta1"));
   try {
-    final releasesUrl = 'https://api.github.com/repos/frostnova721/animestream/releases';
+    final releasesUrl = 'https://api.github.com/repos/abelmutinda9-rgb/mozzai/releases';
     final packageInfo = await PackageInfo.fromPlatform();
     final releases = json.decode(await fetch(releasesUrl)) as List<dynamic>;
     final allowPrereleases = currentUserSettings?.receivePreReleases ?? false;
@@ -86,15 +86,17 @@ Future<UpdateCheckResult?> checkForUpdates() async {
     // we can assert not null since we do null check in try statement & the comparison wont occur if theres an issue
     if (triggerSheet || isAnUpgrade) {
       Logs.app.log("<UPDATE-CHECK> UPDATE AVAILABLE!!!");
-      final assetName = Platform.isLinux
-          ? "linux.zip"
-          : Platform.isAndroid
-              ? "app-release.apk"
-              : "animestream-x86_64.exe";
-      final List<dynamic> asset = releasesRes['assets'].where((item) => item['name'] == assetName).toList();
+      final List<dynamic> assets = releasesRes['assets'] as List<dynamic>;
+      bool matches(String name) {
+        final n = name.toLowerCase();
+        if (Platform.isAndroid) return n == 'app-release.apk' || (n.endsWith('.apk') && n.contains('universal'));
+        if (Platform.isLinux) return n.endsWith('linux.zip');
+        return n.endsWith('.exe');
+      }
+      final asset = assets.where((item) => matches(item['name'] as String)).toList();
       if (asset.isEmpty) return null;
       final downloadLink = asset[0]['browser_download_url'];
-      final hash = Platform.isLinux ? (asset[0]['digest'] as String? ?? '') : asset[0]['digest'] as String;
+      final hash = (asset[0]['digest'] as String?) ?? '';
       return UpdateCheckResult(
         latestVersion: latestVersion,
         currentVersion: currentVersion,
