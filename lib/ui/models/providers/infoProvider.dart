@@ -371,6 +371,15 @@ class InfoProvider extends ChangeNotifier {
     _foundName = null;
     _epSearcherror = false;
     try {
+      if (_manualSearchQuery == null && isAnimePlugin(selectedSource.identifier)) {
+        // Plugin sources map by AniList id directly — no title guessing.
+        final links = await sourceManager.getAnimeEpisodes(selectedSource.identifier, id.toString());
+        if (links.isEmpty) throw Exception("No episodes found on ${selectedSource.name}");
+        paginate(links);
+        _foundName = data.title['english'] ?? data.title['romaji'];
+        notifyListeners();
+        return;
+      }
       String searchTitle = data.title['english'] ?? data.title['romaji'] ?? '';
       if (_manualSearchQuery != null) {
         searchTitle = _manualSearchQuery!;

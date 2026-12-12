@@ -1,3 +1,4 @@
+import 'package:animestream/core/sources/animePluginProvider.dart';
 import 'package:animestream/core/anime/providers/anikoto.dart';
 import 'package:animestream/core/anime/providers/animegg.dart';
 import 'package:animestream/core/anime/providers/animeonsen.dart';
@@ -26,6 +27,8 @@ class SourceManager {
 
   final List<ProviderDetails> inbuiltSources = [
     "AnimeOnsen",
+    "AnimeHeaven",
+    "KickAssAnime",
     "AniZone",
     "Anikoto",
     "Animegg",
@@ -108,7 +111,13 @@ final Map<String, AnimeProvider> sources = {
   "animegg": Animegg(),
   "anikoto": Anikoto(),
   "reanime": ReAnime(),
+  // Over-the-air plugins (code lives in mozzai-sources, updated without an APK update)
+  "animeheaven": AnimePluginProvider("animeheaven", "AnimeHeaven"),
+  "kickassanime": AnimePluginProvider("kickassanime", "KickAssAnime"),
 };
+
+/// True when the source is an AniList-id based plugin (no title search needed).
+bool isAnimePlugin(String identifier) => sources[identifier.replaceAll("_inbuilt", "")] is AnimePluginProvider;
 
 AnimeProvider getClass(String source) {
   final match = sources[source.replaceAll("_inbuilt", "")]; // for ignoring _inbuilt suffix

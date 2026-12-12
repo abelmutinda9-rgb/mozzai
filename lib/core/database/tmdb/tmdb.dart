@@ -52,6 +52,22 @@ class TMDBService {
     return [];
   }
 
+  /// Generic list fetcher for any TMDB list endpoint (e.g. `movie/top_rated`, `discover/movie?with_genres=28`).
+  static Future<List<TMDBItem>> getList(String path, {required bool movie}) async {
+    try {
+      final sep = path.contains('?') ? '&' : '?';
+      final res = await http.get(Uri.parse('$baseUrl/$path${sep}api_key=$apiKey'));
+      if (res.statusCode == 200) {
+        final data = json.decode(res.body);
+        return (data['results'] as List)
+            .where((i) => i['poster_path'] != null)
+            .map((i) => TMDBItem.fromJson(i, forceMovie: movie))
+            .toList();
+      }
+    } catch (_) {}
+    return [];
+  }
+
   static Future<List<TMDBItem>> searchMulti(String query) async {
     if (query.trim().isEmpty) return [];
     try {

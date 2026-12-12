@@ -27,6 +27,8 @@ class PlayerDataProvider extends ChangeNotifier {
   int startIndex; // Index of episode to start from
   List<AlternateDatabaseId> altDatabases;
   double? lastWatchDuration;
+  /// Exact resume point (used for movies/TV from the local watch history).
+  int? resumeFromMs;
   bool preferDubs;
 
   PlayerDataProvider({
@@ -41,6 +43,7 @@ class PlayerDataProvider extends ChangeNotifier {
     required this.lastWatchDuration,
     this.coverImageUrl, // just for presence updation
     this.preferDubs = false,
+    this.resumeFromMs,
   }) : _state = PlayerDataProviderState(
           streams: initialStreams,
           currentStream: initialStream,

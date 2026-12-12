@@ -125,6 +125,22 @@ class SourceEngine {
         .toList();
   }
 
+  /// Calls any method on a plugin (used by anime plugins: episodes / watch).
+  Future<dynamic> callPlugin(String id, String method, List<dynamic> args, {Duration? timeout}) async {
+    await start();
+    await _ensurePlugin(id);
+    final res = await _ctl!
+        .callAsyncJavaScript(
+          functionBody: 'return await MZ.call(id, method, args);',
+          arguments: {'id': id, 'method': method, 'args': args},
+        )
+        .timeout(timeout ?? const Duration(seconds: 25));
+    final v = res?.value;
+    if (v is! Map) throw Exception('$id: no response');
+    if (v['ok'] != true) throw Exception('$id: ${v['error']}');
+    return v['value'];
+  }
+
   Future<Map<String, dynamic>> _storage(Map p) async {
     final key = p['key'].toString();
     switch (p['op']) {

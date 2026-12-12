@@ -22,6 +22,8 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:animestream/core/database/tmdb/tmdb.dart';
 import 'package:animestream/core/database/tmdb/tmdbTypes.dart';
 import 'package:animestream/ui/models/widgets/cards/mediaCard.dart';
+import 'package:animestream/core/sources/mediaHistory.dart';
+import 'package:animestream/ui/pages/mediaInfo.dart';
 import 'package:flutter/material.dart';
 import 'package:pull_to_refresh/pull_to_refresh.dart';
 
@@ -51,9 +53,98 @@ class _HomeState extends State<Home> {
   List<TMDBItem> _popularMovies = [];
   List<TMDBItem> _trendingTV = [];
   List<TMDBItem> _popularTV = [];
+  // Extra Nuvio-style shelves: title -> items
+  final List<MapEntry<String, List<TMDBItem>>> _movieShelves = [];
+  final List<MapEntry<String, List<TMDBItem>>> _tvShelves = [];
   bool _loadingMedia = false;
+  List<MediaHistoryEntry> _continueMovies = [];
+  List<MediaHistoryEntry> _continueTV = [];
+
+  Future<void> _loadMediaHistory() async {
+    final m = await MediaHistory.instance.recent(movies: true);
+    final t = await MediaHistory.instance.recent(movies: false);
+    if (mounted) setState(() {
+      _continueMovies = m;
+      _continueTV = t;
+    });
+  }
+
+  Widget _continueMediaSection(List<MediaHistoryEntry> list) {
+    if (list.isEmpty) return const SizedBox();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Text("Continue Watching",
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: appTheme.textMainColor, fontFamily: "NotoSans")),
+        ),
+        SizedBox(
+          height: 150,
+          child: ListView.builder(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            itemCount: list.length,
+            itemBuilder: (context, i) {
+              final e = list[i];
+              final img = e.item.backdropUrl.isNotEmpty ? e.item.backdropUrl.replaceFirst('/original/', '/w780/') : e.item.posterUrl;
+              return GestureDetector(
+                onTap: () => Navigator.of(context)
+                    .push(MaterialPageRoute(builder: (_) => MediaInfo(item: e.item)))
+                    .then((_) => _loadMediaHistory()),
+                onLongPress: () async {
+                  await MediaHistory.instance.remove(e.item);
+                  _loadMediaHistory();
+                },
+                child: Container(
+                  width: 210,
+                  margin: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: SizedBox(
+                          height: 112,
+                          width: 210,
+                          child: Stack(fit: StackFit.expand, children: [
+                            CachedNetworkImage(imageUrl: img, fit: BoxFit.cover,
+                                errorWidget: (_, __, ___) => Container(color: appTheme.backgroundSubColor)),
+                            Container(color: Colors.black26),
+                            const Center(child: Icon(Icons.play_circle_fill_rounded, color: Colors.white, size: 40)),
+                            Align(
+                              alignment: Alignment.bottomCenter,
+                              child: LinearProgressIndicator(
+                                value: e.progress,
+                                minHeight: 3,
+                                backgroundColor: Colors.white24,
+                                color: appTheme.accentColor,
+                              ),
+                            ),
+                          ]),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        e.item.isMovie ? e.item.title : "${e.item.title} · S${e.season} E${e.episode}",
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: appTheme.textMainColor, fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        divider(),
+      ],
+    );
+  }
 
   void _loadMediaData() async {
+    _loadMediaHistory();
     if (_trendingMovies.isNotEmpty && _trendingTV.isNotEmpty) return;
     if (mounted) setState(() => _loadingMedia = true);
     final results = await Future.wait([
@@ -71,6 +162,7 @@ class _HomeState extends State<Home> {
         _loadingMedia = false;
       });
     }
+    _loadExtraShelves();
   }
 
   void _onProviderUpdate() {
@@ -201,9 +293,11 @@ class _HomeState extends State<Home> {
                             child: Center(child: CircularProgressIndicator(color: appTheme.accentColor)),
                           )
                         else ...[
+                          _continueMediaSection(_continueMovies),
                           _mediaSection("Trending Movies", _trendingMovies),
                           divider(),
                           _mediaSection("Popular Blockbusters", _popularMovies),
+                          for (final shelf in _movieShelves) ...[divider(), _mediaSection(shelf.key, shelf.value)],
                         ],
                       ] else if (_selectedCategory == 2) ...[
                         if (_loadingMedia)
@@ -212,9 +306,11 @@ class _HomeState extends State<Home> {
                             child: Center(child: CircularProgressIndicator(color: appTheme.accentColor)),
                           )
                         else ...[
+                          _continueMediaSection(_continueTV),
                           _mediaSection("Trending TV Series", _trendingTV),
                           divider(),
                           _mediaSection("Popular Shows", _popularTV),
+                          for (final shelf in _tvShelves) ...[divider(), _mediaSection(shelf.key, shelf.value)],
                         ],
                       ] else ...[
                       // Logged-in user stats bar
@@ -293,6 +389,40 @@ class _HomeState extends State<Home> {
     );
   }
 
+  Future<void> _loadExtraShelves() async {
+    if (_movieShelves.isNotEmpty) return;
+    const movieDefs = [
+      ['In Cinemas Now', 'movie/now_playing'],
+      ['Top Rated Movies', 'movie/top_rated'],
+      ['Coming Soon', 'movie/upcoming'],
+      ['Action & Adventure', 'discover/movie?with_genres=28&sort_by=popularity.desc'],
+      ['Comedy', 'discover/movie?with_genres=35&sort_by=popularity.desc'],
+      ['Horror', 'discover/movie?with_genres=27&sort_by=popularity.desc'],
+      ['Sci-Fi', 'discover/movie?with_genres=878&sort_by=popularity.desc'],
+      ['Animation', 'discover/movie?with_genres=16&sort_by=popularity.desc'],
+    ];
+    const tvDefs = [
+      ['Airing Today', 'tv/airing_today'],
+      ['On The Air This Week', 'tv/on_the_air'],
+      ['Top Rated Shows', 'tv/top_rated'],
+      ['Crime & Thrillers', 'discover/tv?with_genres=80&sort_by=popularity.desc'],
+      ['Drama', 'discover/tv?with_genres=18&sort_by=popularity.desc'],
+      ['Reality', 'discover/tv?with_genres=10764&sort_by=popularity.desc'],
+      ['Kids & Family', 'discover/tv?with_genres=10762&sort_by=popularity.desc'],
+    ];
+    final movies = await Future.wait(movieDefs.map((d) => TMDBService.getList(d[1], movie: true)));
+    final tv = await Future.wait(tvDefs.map((d) => TMDBService.getList(d[1], movie: false)));
+    if (!mounted) return;
+    setState(() {
+      for (var i = 0; i < movieDefs.length; i++) {
+        if (movies[i].isNotEmpty) _movieShelves.add(MapEntry(movieDefs[i][0], movies[i]));
+      }
+      for (var i = 0; i < tvDefs.length; i++) {
+        if (tv[i].isNotEmpty) _tvShelves.add(MapEntry(tvDefs[i][0], tv[i]));
+      }
+    });
+  }
+
   Widget _categoryFilterBar() {
     final categories = ["All Anime", "Movies", "TV Series"];
     return Container(
@@ -307,6 +437,7 @@ class _HomeState extends State<Home> {
           return GestureDetector(
             onTap: () {
               setState(() => _selectedCategory = index);
+              _loadMediaHistory();
               if (index > 0 && (_trendingMovies.isEmpty || _trendingTV.isEmpty)) {
                 _loadMediaData();
               }

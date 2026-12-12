@@ -1,3 +1,4 @@
+import 'package:animestream/core/sources/mediaHistory.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -108,7 +109,7 @@ class _WatchState extends State<Watch> with WidgetsBindingObserver {
           stream: dataProvider.state.currentStream,
           dataProvider: dataProvider,
           offline: widget.localSource,
-          startFromMs: lastWatchDuration,
+          startFromMs: dataProvider.resumeFromMs ?? lastWatchDuration,
         );
 
     if (mounted) context.read<PlayerProvider>().toggleSubs(action: dataProvider.state.currentStream.subtitle != null);
@@ -178,7 +179,7 @@ class _WatchState extends State<Watch> with WidgetsBindingObserver {
       final currentByTotal = (controller.position ?? 0) / (controller.duration ?? 0);
       if (currentByTotal * 100 >= 75 && !dataProvider.state.preloadStarted && (controller.isPlaying ?? false)) {
         dataProvider.preloadNextEpisode();
-        updateWatching(
+        if (dataProvider.selectedSource != 'tmdb_media') updateWatching(
           dataProvider.showId,
           dataProvider.showTitle,
           dataProvider.state.currentEpIndex + 1,
@@ -359,7 +360,16 @@ class _WatchState extends State<Watch> with WidgetsBindingObserver {
           final dur = controller.duration!.toDouble();
           double watchPercentage = (dur <= 0) ? 0.0 : (pos / dur);
           watchPercentage = watchPercentage.clamp(0.0, 1.0);
-          await saveAnimeSpecificPreference(
+          if (dp.selectedSource == 'tmdb_media') {
+            final link = dp.epLinks[dp.state.currentEpIndex].episodeLink.split('+');
+            await MediaHistory.instance.save(
+              showId: dp.showId,
+              season: link.length >= 3 ? int.tryParse(link[1]) ?? 1 : 1,
+              episode: link.length >= 3 ? int.tryParse(link[2]) ?? 1 : 1,
+              positionMs: pos.toInt(),
+              durationMs: dur.toInt(),
+            );
+          } else await saveAnimeSpecificPreference(
             dp.showId.toString(),
             AnimeSpecificPreference(
               lastWatchDuration: {dp.state.currentEpIndex + 1: watchPercentage * 100},

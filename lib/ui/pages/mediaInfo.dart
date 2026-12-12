@@ -1,3 +1,4 @@
+import 'package:animestream/core/sources/mediaHistory.dart';
 import 'dart:io';
 import 'dart:ui';
 import 'package:animestream/core/anime/downloader/downloadManager.dart';
@@ -33,6 +34,7 @@ class _MediaInfoState extends State<MediaInfo> {
   int _totalSeasons = 1;
   List<TMDBEpisode> _episodes = [];
   bool _loadingEpisodes = false;
+  MediaHistoryEntry? _history;
 
   @override
   void initState() {
@@ -44,6 +46,47 @@ class _MediaInfoState extends State<MediaInfo> {
     if (!widget.item.isMovie) {
       _loadSeasonData();
     }
+    _loadHistory();
+  }
+
+  Future<void> _loadHistory() async {
+    final h = await MediaHistory.instance.get(widget.item);
+    if (!mounted || h == null) return;
+    setState(() => _history = h);
+    if (!widget.item.isMovie && (h.season != 1 || h.episode != 1)) {
+      StreamRace.instance.prefetch(_request(h.season, h.episode));
+      if (h.season != _selectedSeason) {
+        _selectedSeason = h.season;
+        _loadEpisodesForSeason(h.season);
+      }
+    }
+  }
+
+  String _fmt(int ms) {
+    final d = Duration(milliseconds: ms);
+    final h = d.inHours, m = d.inMinutes % 60, sec = d.inSeconds % 60;
+    return h > 0 ? '$h:${m.toString().padLeft(2, '0')}:${sec.toString().padLeft(2, '0')}' : '$m:${sec.toString().padLeft(2, '0')}';
+  }
+
+  String get _playLabel {
+    final h = _history;
+    final isMovie = widget.item.isMovie;
+    if (h != null && !h.finished && h.positionMs > 30000) {
+      return isMovie ? 'Resume · ${_fmt(h.positionMs)}' : 'Resume S${h.season} E${h.episode} · ${_fmt(h.positionMs)}';
+    }
+    if (h != null && !isMovie) {
+      // Finished that episode: offer the next one.
+      return h.finished ? 'Play S${h.season} E${h.episode + 1}' : 'Play S${h.season} E${h.episode}';
+    }
+    return isMovie ? 'Watch Movie' : 'Play S1 E1';
+  }
+
+  Future<void> _playMain() async {
+    final h = _history;
+    if (h == null) return _go();
+    if (widget.item.isMovie) return _go(resumeMs: (!h.finished && h.positionMs > 30000) ? h.positionMs : null);
+    if (h.finished) return _go(season: h.season, episode: h.episode + 1);
+    return _go(season: h.season, episode: h.episode, resumeMs: h.positionMs > 30000 ? h.positionMs : null);
   }
 
   Future<void> _loadSeasonData() async {
@@ -70,6 +113,7 @@ class _MediaInfoState extends State<MediaInfo> {
     required String title,
     required int episodeIndex,
     required List<EpisodeDetails> epLinks,
+    int? resumeMs,
   }) {
     try {
       final controller = Platform.isAndroid ? BetterPlayerWrapper() : FvpWrapper();
@@ -90,6 +134,7 @@ class _MediaInfoState extends State<MediaInfo> {
                   startIndex: episodeIndex,
                   altDatabases: [],
                   lastWatchDuration: null,
+                  resumeFromMs: resumeMs,
                 ),
               ),
               ChangeNotifierProvider(
@@ -101,7 +146,7 @@ class _MediaInfoState extends State<MediaInfo> {
             ),
           ),
         ),
-      );
+      ).then((_) => _loadHistory());
     } catch (e) {
       floatingSnackBar("Error launching native player: $e");
     }
@@ -176,7 +221,7 @@ class _MediaInfoState extends State<MediaInfo> {
 
   /// Tap Play -> playback. Links are usually already resolved in the
   /// background, so this normally opens the player straight away.
-  Future<void> _go({int season = 1, int episode = 1, bool isDownload = false}) async {
+  Future<void> _go({int season = 1, int episode = 1, bool isDownload = false, int? resumeMs}) async {
     if (_starting) return;
     final isMovie = widget.item.isMovie;
     final epTitle = isMovie
@@ -213,11 +258,13 @@ class _MediaInfoState extends State<MediaInfo> {
     // Warm up the next episode while this one plays.
     if (!isMovie) StreamRace.instance.prefetch(req.copyWith(episode: episode + 1));
 
+    MediaHistory.instance.begin(widget.item, season, episode);
     _playInNativePlayer(
       videoStreams: MediaStreamResolver.toVideoStreams(result.streams),
       title: epTitle,
       episodeIndex: epIdx,
       epLinks: epLinks,
+      resumeMs: resumeMs,
     );
   }
 
@@ -232,7 +279,7 @@ class _MediaInfoState extends State<MediaInfo> {
             slivers: [
               // Hero Backdrop with Parallax
               SliverAppBar(
-                expandedHeight: 280,
+                expandedHeight: 380,
                 pinned: true,
                 backgroundColor: appTheme.backgroundColor,
                 leading: IconButton(
@@ -337,8 +384,8 @@ class _MediaInfoState extends State<MediaInfo> {
                       ),
                       const SizedBox(height: 12),
 
-                      // Action Buttons for Movie
-                      if (item.isMovie) ...[
+                      // Play / Resume (movies and shows) + Download (movies)
+                      ...[
                         Row(
                           children: [
                             Expanded(
@@ -357,14 +404,14 @@ class _MediaInfoState extends State<MediaInfo> {
                                       )
                                     : const Icon(Icons.play_arrow),
                                 label: Text(
-                                  _starting ? "Starting…" : "Watch Movie",
+                                  _starting ? "Starting…" : _playLabel,
                                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                                 ),
-                                onPressed: () => _go(isDownload: false),
+                                onPressed: _playMain,
                               ),
                             ),
-                            const SizedBox(width: 10),
-                            OutlinedButton.icon(
+                            if (item.isMovie) const SizedBox(width: 10),
+                            if (item.isMovie) OutlinedButton.icon(
                               style: OutlinedButton.styleFrom(
                                 foregroundColor: Colors.white,
                                 side: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
